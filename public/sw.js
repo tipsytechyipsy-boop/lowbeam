@@ -1,7 +1,7 @@
 // Keeps Lowbeam working when the car drives out of signal.
 // Online: always the newest version. Offline: the last saved one.
 const CACHE = 'lowbeam';
-const FILES = ['./', 'style.css', 'app.js', 'audio.js', 'scenes.js', 'sign.js', 'qrcode.js', 'type.html', 'icon.svg', 'manifest.webmanifest', 'fonts/michroma.woff2', 'fonts/barlow-500.woff2'];
+const FILES = ['./', 'type.html', 'build/app.js', 'build/type.js', 'build/style.css', 'icon.svg', 'manifest.webmanifest', 'fonts/michroma.woff2', 'fonts/barlow-500.woff2'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {

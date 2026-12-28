@@ -11,9 +11,12 @@ export class Listener {
     this.bands = new Float32Array(BANDS);
     this.wave = new Uint8Array(256).fill(128);
     this.floor = new Float32Array(BANDS).fill(-70);
+    this.mean = new Float32Array(BANDS).fill(-70); this.lowDb = -110;
     this.bass = this.mid = this.treb = this.level = this.beat = 0;
     this.bassAvg = 0; this.lastBeat = 0; this.lastHit = -9; this.t = 0;
-    this.span = 30;
+    this.span = 30; this.ceil = -110;
+    this.fast = this.long = this.calmFor = this.tense = this.drop = 0; this.lastDrop = -99;
+    this.far = new Float32Array(BANDS); this.farAt = 0;
     this.mode = 'preview';
     this.heard = 0; // 0..1, how much real sound is arriving
   }
@@ -49,6 +52,27 @@ export class Listener {
     this.stop();
     this.stream = stream;
     this.attach(ctx.createMediaStreamSource(stream), 'mic');
+  }
+
+  // Another device does the listening and sends 32 loudness levels, never audio.
+  usePhone() { this.stop(); this.mode = 'phone'; this.lowDb = -110; this.far.fill(0); }
+  setFar(text) {
+    this.farAt = Date.now();
+    const n = text.length - 1; if (n < 2) return;
+    this.lowDb = (text.charCodeAt(n) - 40) * 2 - 110;
+    for (let i = 0; i < BANDS; i++) {
+      const x = (i / (BANDS - 1)) * (n - 1), a = Math.floor(x), b = Math.min(n - 1, a + 1);
+      const v = (j) => Math.min(1, Math.max(0, (text.charCodeAt(j) - 40) / 60));
+      this.far[i] = v(a) + (v(b) - v(a)) * (x - a);
+    }
+  }
+  levels() {
+    let out = '';
+    for (let i = 0; i < 32; i++) {
+      let m = 0; for (let j = 0; j < 4; j++) m = Math.max(m, this.bands[i * 4 + j]);
+      out += String.fromCharCode(40 + Math.round(m * 60));
+    }
+    return out + String.fromCharCode(40 + Math.round(Math.max(0, Math.min(110, this.lowDb + 110)) / 2)); // last one: how strong the bass is
   }
 
   async useTab() {
@@ -96,7 +120,7 @@ export class Listener {
 
   update(dt) {
     this.t += dt;
-    if (this.mode === 'preview') this.fake(); else this.measure(dt);
+    if (this.mode === 'preview') this.fake(); else if (this.mode === 'phone') this.follow(dt); else this.measure(dt);
     const avg = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += this.bands[i]; return s / (b - a); };
     const ease = (from, to, up, down) => from + (to - from) * (1 - Math.exp(-dt * (to > from ? up : down)));
     const bassNow = avg(4, 34);
@@ -105,12 +129,42 @@ export class Listener {
     this.treb = ease(this.treb, avg(86, 124), 22, 8);
     this.level = ease(this.level, avg(0, BANDS), 8, 2.5);
     this.bassAvg = ease(this.bassAvg, bassNow, 1.6, 1.6);
+    this.feelDrop(dt);
     this.beat *= Math.exp(-dt * 5);
     if (bassNow > this.bassAvg * 1.22 + 0.05 && this.t - this.lastBeat > BEAT_GAP) {
       this.beat = 1; this.lastBeat = this.t;
       // the strongest beats also ripple the picture, at most every 1.8 s
       if (bassNow > this.bassAvg * 1.45 + 0.08 && this.t - this.lastHit > 1.8) this.lastHit = this.t;
     }
+  }
+
+  // Breakdown, build-up, drop: bass goes missing for a while, tension rises,
+  // and the moment it slams back is the drop.
+  feelDrop(dt) {
+    if (this.mode === 'preview' || this.lowDb < -105) { this.tense = this.drop = this.calmFor = 0; this.fast = this.long = null; return; }
+    if (this.long === null) this.fast = this.long = this.lowDb;
+    const k = (s) => 1 - Math.exp(-dt / s);
+    // rises at once and falls slowly, so the gaps between kicks don't count
+    this.fast += (this.lowDb - this.fast) * k(this.lowDb > this.fast ? 0.05 : 0.7);
+    const calm = this.fast < this.long - 8;
+    this.long += (this.fast - this.long) * k(calm ? 40 : this.fast > this.long ? 1.2 : 4);
+    this.drop *= Math.exp(-dt * 0.45);
+    if (calm) this.calmFor += dt;
+    else {
+      if (this.calmFor > 2.5 && this.t - this.lastDrop > 8) { this.drop = 1; this.lastDrop = this.lastHit = this.t; }
+      this.calmFor = 0;
+    }
+    const goal = calm ? Math.min(1, Math.max(0, (this.calmFor - 1.2) / 5)) : 0;
+    this.tense += (goal - this.tense) * k(goal > this.tense ? 0.6 : 0.12);
+  }
+
+  follow(dt) {
+    const stale = Date.now() - this.farAt > 700;
+    for (let i = 0; i < BANDS; i++) {
+      const v = stale ? 0 : this.far[i];
+      this.bands[i] += (v - this.bands[i]) * (1 - Math.exp(-dt * (v > this.bands[i] ? 30 : 10)));
+    }
+    for (let i = 0; i < 256; i++) this.wave[i] = 128 + 60 * Math.sin(i * 0.15 + this.t * 6) * this.bass;
   }
 
   measure(dt) {
@@ -120,21 +174,30 @@ export class Listener {
     for (let i = 0; i < 256; i++) this.wave[i] = td[i * 2];
     const live = db[10] > -200; // -Infinity until the first real samples arrive
     const range = Math.max(18, this.span - 4) * 0.92; // 18 dB minimum: never amplify silence
-    let top = 0, over = 0;
+    let top = 0, over = 0, loud = -110, low = 1e-11;
     for (let i = 0; i < BANDS; i++) {
       const a = Math.floor(edges[i]), b = Math.max(a + 1, Math.ceil(edges[i + 1]));
       let v = -110;
       for (let j = a; j < b; j++) if (db[j] > v) v = db[j];
       v += (i / BANDS) * 14; // music gets quieter toward the treble
-      if (this.fresh) floor[i] = v - 6;
+      loud = Math.max(loud, v);
+      // far below the loudest sound means it isn't really there, whatever its own floor says
+      const real = this.fresh ? 1 : Math.min(1, Math.max(0, (v - this.ceil + 52) / 12));
+      if (this.fresh) { floor[i] = v - 18; this.mean[i] = v; } // assume music is already playing
       // follow quiet moments quickly, creep up slowly
       floor[i] = v < floor[i] ? floor[i] + (v - floor[i]) * (1 - Math.exp(-dt * 5)) : floor[i] + 0.7 * dt;
+      // a held bass note must not turn into its own noise floor
+      this.mean[i] += (v - this.mean[i]) * (1 - Math.exp(-dt / 5));
+      floor[i] = Math.min(floor[i], this.mean[i] - 9);
+      if (i >= 4 && i < 34) low += Math.pow(10, v / 10);
       const lift = Math.max(0, v - floor[i]);
       top = Math.max(top, lift); over += lift;
       const x = Math.min(1, Math.max(0, (lift - 4) / range));
-      const target = x * x * (3 - 2 * x);
+      const target = x * x * (3 - 2 * x) * real;
       bands[i] += (target - bands[i]) * (1 - Math.exp(-dt * (target > bands[i] ? 32 : 9)));
     }
+    this.lowDb = 10 * Math.log10(low);
+    this.ceil = this.fresh ? loud : Math.max(loud, this.ceil - 3 * dt);
     if (live) this.fresh = false;
     // auto gain: the loudest band sets the scale, then relaxes over some seconds
     this.span = Math.min(70, Math.max(top, this.span - 2.5 * dt));

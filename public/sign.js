@@ -5,14 +5,16 @@
 
 const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const topic = (room) => `lowbeam/${room}/sign`; // the words, kept for late joiners
+const heard = (room) => `lowbeam/${room}/lv`; // loudness levels from a phone acting as the mic
 const actions = (room) => `lowbeam/${room}/do`; // taps: reactions, scene and colour changes
 export const REACTIONS = ['🔥', '❤️', '😂', '🎉', '💀', '🕺'];
 export const MAX = 80;
 export const cleanRoom = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10);
+export const goodRoom = (s) => cleanRoom(s).length === 6;
 
 export function newRoom() {
   const abc = 'abcdefghjkmnpqrstuvwxyz23456789'; // no look-alikes such as 0/o or 1/l
-  return [...crypto.getRandomValues(new Uint8Array(10))].map((n) => abc[n % abc.length]).join('');
+  return [...crypto.getRandomValues(new Uint8Array(6))].map((n) => abc[n % abc.length]).join('');
 }
 
 /* Just enough MQTT 3.1.1: connect, subscribe, publish, ping */
@@ -52,7 +54,7 @@ class Relay {
   take(head, body) {
     if (head === 0x20 && body[1] === 0) {
       this.ready = true; this.wait = 1000; this.heard = Date.now();
-      this.ws.send(packet(0x82, [0, 1, ...str(topic(this.room)), 0, ...str(actions(this.room)), 0]));
+      this.ws.send(packet(0x82, [0, 1, ...str(topic(this.room)), 0, ...str(actions(this.room)), 0, ...str(heard(this.room)), 0]));
       if (this.pending) { this.publish(this.pending); }
       this.ping = setInterval(() => {
         if (Date.now() - this.heard > 60000) this.open(); // dead zone: the socket looks open but isn't
@@ -61,7 +63,8 @@ class Relay {
     } else if (head >> 4 === 3) {
       const end = 2 + (body[0] << 8) + body[1];
       const text = dec.decode(body.subarray(end + (head & 6 ? 2 : 0)));
-      if (dec.decode(body.subarray(2, end)).endsWith('/do')) act(text); else this.onMessage(text);
+      const kind = dec.decode(body.subarray(2, end)).slice(-3);
+      if (kind === '/do') act(text); else if (kind === '/lv') onLevels(text); else this.onMessage(text);
     }
   }
   publish(payload) {
@@ -71,6 +74,15 @@ class Relay {
   }
 }
 
+let onLevels = () => {};
+export const hearLevels = (cb) => { onLevels = cb; };
+// Through one relay only, and skipped if the connection is backed up: late levels are useless.
+export function sendLevels(text) {
+  const r = relays.filter((x) => x.ready)[0];
+  if (!r) return false;
+  if (r.ws.bufferedAmount < 600) r.ws.send(packet(0x30, [...str(heard(r.room)), ...enc.encode(text)]));
+  return true;
+}
 let onAction = () => {};
 const seen = new Set();
 function act(raw) {

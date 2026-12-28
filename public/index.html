@@ -9,9 +9,18 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta property="og:title" content="Lowbeam">
+<meta property="og:description" content="Live visuals for the music in your car.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://lowbeam.onrender.com/">
+<meta property="og:image" content="https://lowbeam.onrender.com/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/michroma.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="build/style.css">
 </head>
 <body>
 <canvas id="view" aria-label="Live music visuals"></canvas>
@@ -28,10 +37,15 @@
     <label class="alt" for="file">Play a song file</label>
     <input id="file" type="file" accept="audio/*" multiple>
     <button id="tab" class="alt">Use a browser tab’s sound</button>
-    <button class="alt openmsg">Type a message</button>
+    <button class="alt openmsg">Connect a phone</button>
   </div>
   <p id="error" role="alert"></p>
-  <p class="safe">For passengers, or when parked. Has moving and pulsing light. Sound is never recorded or sent anywhere.</p>
+  <p class="safe">For passengers, or when parked. Has moving and pulsing light. No audio leaves your devices.</p>
+  <div id="corner">
+    <img class="qr" width="168" height="168" alt="QR code that opens the phone remote">
+    <p>Scan to control it from your phone</p>
+    <p>or open <b class="short"></b><br>code <b class="room"></b></p>
+  </div>
 </main>
 
 <div id="bar">
@@ -39,7 +53,8 @@
   <div class="row">
     <div id="palettes" role="group" aria-label="Colours"></div>
     <div class="tools">
-      <button class="openmsg">Message</button>
+      <button class="openmsg">Phone</button>
+      <button id="clip">Save clip</button>
       <button id="auto">Auto-change</button>
       <button id="lean" aria-pressed="false">Lean</button>
       <button id="full">Full screen</button>
@@ -49,21 +64,33 @@
 </div>
 <p id="msg" role="status"></p>
 
-<dialog id="panel" aria-labelledby="ptitle">
-  <h2 id="ptitle">Put words on the screen</h2>
-  <div class="cols">
-    <a id="qr" target="_blank" rel="noopener" aria-label="Open the typing page"></a>
-    <div>
-      <p>Scan with your phone to type, send reactions and change the scene.</p>
-      <p class="code">Code: <b id="room"></b></p>
-      <form id="here">
-        <label for="htext">Or type here</label>
-        <input id="htext" maxlength="80" autocomplete="off" enterkeyhint="send">
-        <div class="acts"><button class="main">Show</button><button type="button" id="hclear">Clear</button><button type="button" id="pclose">Close</button></div>
-      </form>
+<div id="panel" class="shade" role="dialog" aria-modal="true" aria-labelledby="ptitle" hidden>
+  <div class="card">
+    <h2 id="ptitle">Control it from your phone</h2>
+    <div class="cols">
+      <img class="qr" width="200" height="200" alt="QR code that opens the phone remote">
+      <div>
+        <p>Scan to type, react, change the scene, or use your phone as the mic.</p>
+        <p class="code">Or open <b class="short"></b> and enter <b class="room"></b></p>
+        <form id="here">
+          <label for="htext">Or type a message here</label>
+          <input id="htext" maxlength="80" autocomplete="off" enterkeyhint="send">
+          <div class="acts"><button class="main">Show</button><button type="button" id="hclear">Clear</button><button type="button" id="pclose" class="close">Close</button></div>
+        </form>
+      </div>
     </div>
   </div>
-</dialog>
-<script type="module" src="app.js"></script>
+</div>
+
+<div id="clipbox" class="shade" role="dialog" aria-modal="true" aria-labelledby="ctitle" hidden>
+  <div class="card clip">
+    <video id="clipview" loop muted playsinline controls></video>
+    <div>
+      <h2 id="ctitle">Your clip is ready</h2>
+      <div class="acts"><button id="clipshare" class="main">Share</button><a id="clipsave" class="btn">Save</a><button id="clipclose" class="close">Close</button></div>
+    </div>
+  </div>
+</div>
+<script src="build/app.js"></script>
 </body>
 </html>

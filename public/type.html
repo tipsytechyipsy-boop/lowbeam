@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0b0306">
 <meta name="robots" content="noindex">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="build/style.css">
 </head>
 <body class="type">
 <main>
@@ -25,51 +25,14 @@
     <p id="note" role="status"></p>
   </form>
   <section id="remote" hidden>
+    <h2>No microphone in the car?</h2>
+    <button class="wide" id="usemic" aria-pressed="false">Use this phone as the mic</button>
+    <p class="small">Keep this page open. Best on a phone that isn’t playing the music. Only loudness levels are sent, never audio.</p>
     <h2>React</h2><div class="pads" id="reacts"></div>
     <h2>Scene</h2><div class="pads" id="rscenes"></div>
     <h2>Colours</h2><div class="pads" id="rpalettes"></div>
   </section>
 </main>
-<script type="module">
-import { send, listen, tap, cleanRoom, REACTIONS } from './sign.js';
-import { SCENES, PALETTES } from './scenes.js';
-const $ = (id) => document.getElementById(id);
-let room = cleanRoom(location.hash.slice(1));
-function ready() {
-  $('pair').hidden = true; $('write').hidden = $('remote').hidden = false;
-  listen(room, (t) => { $('note').textContent = t ? `On the screen now: ${t}` : 'The screen is clear.'; });
-}
-if (room.length === 10) ready(); else $('pair').hidden = false;
-function pad(box, label, m, style = '') {
-  const b = document.createElement('button');
-  b.textContent = label; b.style.cssText = style;
-  b.onclick = () => {
-    if (tap(m)) navigator.vibrate?.(12);
-    else $('note').textContent = 'Still connecting. Try again in a moment.';
-  };
-  $(box).append(b);
-}
-REACTIONS.forEach((e) => pad('reacts', e, { react: e }));
-SCENES.forEach((s, i) => pad('rscenes', s.name, { scene: i }));
-PALETTES.forEach((p, i) => pad('rpalettes', p.name, { palette: i }, `border-bottom:6px solid ${p.c[1]}`));
-$('pair').onsubmit = (e) => {
-  e.preventDefault(); room = cleanRoom($('code').value);
-  if (room.length !== 10) { $('code').setCustomValidity('The code has 10 letters and numbers.'); $('code').reportValidity(); return; }
-  history.replaceState(null, '', `#${room}`); ready();
-};
-$('code').oninput = () => $('code').setCustomValidity('');
-async function go(text) {
-  $('note').textContent = 'Sending…';
-  try { await send(text); $('note').textContent = text ? `On the screen now: ${text}` : 'The screen is clear.'; return true; }
-  catch { $('note').textContent = 'Not sent. Check your signal, then send again.'; }
-}
-$('write').onsubmit = async (e) => {
-  e.preventDefault(); const t = $('text').value.trim();
-  if (t && await go(t)) $('text').value = '';
-};
-$('text').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('write').requestSubmit(); } };
-$('clear').onclick = () => go('');
-addEventListener('hashchange', () => location.reload());
-</script>
+<script src="build/type.js"></script>
 </body>
 </html>

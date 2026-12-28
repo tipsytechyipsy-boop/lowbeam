@@ -372,10 +372,12 @@ void main(){
 
 export const COPY = `
 precision highp float;
-uniform sampler2D uTex, uGlow; uniform vec2 uRes; uniform float uTime, uShock, uBass;
+uniform sampler2D uTex, uGlow; uniform vec2 uRes; uniform float uTime, uShock, uBass, uTense, uDrop;
 void main(){
   vec2 uv = gl_FragCoord.xy/uRes;
-  vec2 d = uv-0.5;
+  // build-up: creep closer, drain the colour. The drop lets it all go
+  vec2 d = (uv-0.5)*(1.0-0.16*uTense);
+  uv = d+0.5;
   // big hits send a ripple through the picture
   vec2 q = d*vec2(uRes.x/uRes.y,1.0);
   float r = length(q)+0.0001;
@@ -384,8 +386,14 @@ void main(){
   float ab = 0.0025+0.006*ring;
   vec3 c = vec3(texture2D(uTex,uv+d*ab).r, texture2D(uTex,uv).g, texture2D(uTex,uv-d*ab).b);
   c += texture2D(uGlow,uv).rgb*(0.75+0.35*uBass);
+  if(uDrop>0.02){ // light streaming out from the middle
+    vec3 s = vec3(0.0);
+    for(int i=1;i<7;i++) s += texture2D(uGlow,0.5+d*(1.0-float(i)*0.11)).rgb;
+    c += s*0.30*uDrop;
+  }
+  c = mix(c,vec3(dot(c,vec3(0.3,0.55,0.15))),0.75*uTense)*(1.0-0.35*uTense);
   c = c/(1.0+0.18*max(max(c.r,c.g),c.b));
-  c *= 1.0-0.75*dot(d,d);
+  c *= 1.0-(0.75+1.1*uTense)*dot(d,d);
   // a little grain hides banding on cheap dashboard screens
   c += (fract(sin(dot(gl_FragCoord.xy+fract(uTime)*61.0,vec2(12.9898,78.233)))*43758.5453)-0.5)/90.0;
   gl_FragColor = vec4(c,1.0);

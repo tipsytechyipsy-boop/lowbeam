@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lowbeam browser check</title>
+<style>body{background:#0b0306;color:#fff4e6;font:18px/1.5 sans-serif;margin:20px}td{padding:4px 16px 4px 0;vertical-align:top}.n{color:#ff9d8a}</style></head><body>
+<h1>Browser check</h1><p>Take a photo of this page to show what this browser can do.</p><table id="t"></table><p id="ua"></p>
+<script>
+// Written in very old JavaScript on purpose, so it runs anywhere
+function row(n, ok) { document.getElementById('t').innerHTML += '<tr><td>' + n + '</td><td class="' + (ok ? 'y' : 'n') + '">' + (ok === true ? 'Yes' : ok || 'No') + '</td></tr>'; }
+function gl() { try { var c = document.createElement('canvas'); var g = c.getContext('webgl') || c.getContext('experimental-webgl'); return !!g; } catch (e) { return false; } }
+row('Screen', window.innerWidth + ' x ' + window.innerHeight);
+row('Graphics (WebGL)', gl());
+row('Microphone', !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia));
+row('Sound analysis', !!(window.AudioContext || window.webkitAudioContext));
+row('Live connection', !!window.WebSocket);
+row('Pop-ups (dialog)', !!window.HTMLDialogElement);
+row('Video recording', !!window.MediaRecorder);
+row('Full screen', !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen));
+if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) navigator.mediaDevices.enumerateDevices().then(function (d) { var n = 0; for (var i = 0; i < d.length; i++) if (d[i].kind === 'audioinput') n++; row('Microphones found', String(n)); });
+if (window.WebSocket) { try { var w = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt'); w.onopen = function () { row('Phone link reachable', true); w.close(); }; w.onerror = function () { row('Phone link reachable', false); }; } catch (e) { row('Phone link reachable', false); } }
+document.getElementById('ua').innerText = navigator.userAgent;
+</script></body></html>
