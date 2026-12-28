@@ -1,0 +1,313 @@
+import { Listener, BANDS } from './audio.js';
+import { SCENES, PALETTES, VERT, COPY } from './scenes.js';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('view');
+const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+const sound = new Listener();
+
+/* ---------- saved choices ---------- */
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem('lowbeam')) || {}; } catch {}
+const state = {
+  scene: Number.isInteger(saved.scene) ? saved.scene % SCENES.length : 0,
+  palette: Number.isInteger(saved.palette) ? saved.palette % PALETTES.length : 0,
+  auto: saved.auto !== false,
+  lean: false,
+};
+const save = () => {
+  try { localStorage.setItem('lowbeam', JSON.stringify({ scene: state.scene, palette: state.palette, auto: state.auto })); } catch {}
+};
+
+/* ---------- WebGL ---------- */
+const HISTORY = 64, STEP = 1 / 40; // one spectrum row every 25 ms
+let fade = 1;
+let programs, copy, texSpec, texWave, targets, flip = 0, quality = 1;
+const rows = new Uint8Array(BANDS);
+let head = 0, rowClock = 0;
+
+function build(frag) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) console.error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.bindAttribLocation(p, 0, 'a');
+  gl.linkProgram(p);
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
+  for (let i = 0; i < n; i++) { const { name } = gl.getActiveUniform(p, i); u[name] = gl.getUniformLocation(p, name); }
+  return { p, u };
+}
+
+function texture(w, h, format, wrapT) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, format, w, h, 0, format, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapT || gl.CLAMP_TO_EDGE);
+  return t;
+}
+
+function setup() {
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  programs = SCENES.map(() => null); // compiled on first use, so the page opens fast
+  copy = build(COPY);
+  texSpec = texture(BANDS, HISTORY, gl.LUMINANCE, gl.REPEAT);
+  texWave = texture(256, 1, gl.LUMINANCE);
+  targets = null;
+  resize();
+}
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  let w = innerWidth * dpr * quality, h = innerHeight * dpr * quality;
+  const k = Math.min(1, Math.sqrt((1920 * 1080) / (w * h))); // never draw more than 1080p worth
+  w = Math.max(2, Math.round(w * k)); h = Math.max(2, Math.round(h * k));
+  if (targets && canvas.width === w && canvas.height === h) return;
+  canvas.width = w; canvas.height = h;
+  targets?.forEach((t) => { gl.deleteFramebuffer(t.fb); gl.deleteTexture(t.tex); });
+  targets = [0, 1].map(() => {
+    const tex = texture(w, h, gl.RGBA), fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { tex, fb };
+  });
+  fade = 1; // the old frame is gone, so there is nothing to fade from
+}
+
+/* ---------- colour, eased so palette changes glide ---------- */
+const rgb = (hex) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 1.25);
+const goal = () => PALETTES[state.palette].c.flatMap(rgb);
+const colour = goal();
+
+/* ---------- lean: read the car's turn rate from the motion sensor ---------- */
+let turn = 0, lean = 0;
+const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function onMotion(e) {
+  const g = e.accelerationIncludingGravity, r = e.rotationRate;
+  if (!g || !r || g.x == null || r.alpha == null) return;
+  // Rotation about "up" is the car turning, whichever way the phone is mounted.
+  const len = Math.hypot(g.x, g.y, g.z) || 1;
+  const yaw = (r.beta * g.x + r.gamma * g.y + r.alpha * g.z) / len;
+  turn = Math.max(-1, Math.min(1, ((iOS ? -yaw : yaw)) / 28));
+}
+
+/* ---------- frame loop ---------- */
+let last = 0, time = 0, travel = 0, slow = 0, fast = 0, sceneClock = 0;
+
+function pushRow() {
+  head = (head + 1) % HISTORY;
+  for (let i = 0; i < BANDS; i++) rows[i] = sound.bands[i] * 255;
+  gl.bindTexture(gl.TEXTURE_2D, texSpec);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, head, BANDS, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, rows);
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const raw = (now - last) / 1000; last = now;
+  const dt = Math.min(0.05, Math.max(0.001, raw));
+  if (gl.isContextLost()) return;
+
+  time = (time + dt) % 3600;
+  sound.update(dt);
+  // Loud music drives faster. Wrapped to keep precision on phone GPUs.
+  travel = (travel + dt * (0.18 + 1.5 * sound.level + 0.7 * sound.bass)) % 720;
+  lean += ((state.lean ? turn : 0) - lean) * (1 - Math.exp(-dt * 2.2));
+  fade = Math.min(1, fade + dt * 0.9);
+  const g = goal();
+  for (let i = 0; i < 9; i++) colour[i] += (g[i] - colour[i]) * (1 - Math.exp(-dt * 3));
+
+  gl.activeTexture(gl.TEXTURE0);
+  for (rowClock += dt; rowClock >= STEP; rowClock -= STEP) pushRow();
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, texWave);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, sound.wave);
+
+  const { p, u } = (programs[state.scene] ||= build(SCENES[state.scene].frag));
+  const from = targets[flip], to = targets[(flip ^= 1)];
+  gl.useProgram(p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texSpec);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, from.tex);
+  gl.uniform1i(u.uSpec, 0); gl.uniform1i(u.uWave, 1); gl.uniform1i(u.uPrev, 2);
+  gl.uniform2f(u.uRes, canvas.width, canvas.height);
+  const f1 = { uTime: time, uTravel: travel, uBass: sound.bass, uMid: sound.mid, uTreb: sound.treb, uLevel: sound.level,
+    uBeat: sound.beat, uLean: lean, uFade: fade * fade, uHead: head, uFrac: rowClock / STEP };
+  for (const k in f1) if (u[k]) gl.uniform1f(u[k], f1[k]);
+  gl.uniform3f(u.uC0, colour[0], colour[1], colour[2]);
+  gl.uniform3f(u.uC1, colour[3], colour[4], colour[5]);
+  gl.uniform3f(u.uC2, colour[6], colour[7], colour[8]);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, to.fb);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.useProgram(copy.p);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, to.tex);
+  gl.uniform1i(copy.u.uTex, 2);
+  gl.uniform2f(copy.u.uRes, canvas.width, canvas.height);
+  gl.uniform1f(copy.u.uTime, time);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // Weak GPU: lower the resolution until it runs smoothly
+  if (raw > 0.026 && raw < 0.5) slow++; else slow = Math.max(0, slow - 1);
+  if (slow > 45 && quality > 0.35) { quality *= 0.8; slow = 0; resize(); }
+
+  if (state.auto && sound.mode !== 'preview') {
+    sceneClock += dt;
+    if (sceneClock > 45 || (sceneClock > 32 && sound.beat > 0.95)) setScene(state.scene + 1);
+  }
+  if ((fast += dt) > 0.25) { fast = 0; status(); }
+}
+
+/* ---------- choices ---------- */
+function setScene(i) {
+  state.scene = (i + SCENES.length) % SCENES.length;
+  fade = 0.12; sceneClock = 0;
+  document.querySelectorAll('#scenes button').forEach((b, j) => b.setAttribute('aria-pressed', j === state.scene));
+  save();
+}
+function setPalette(i) {
+  state.palette = (i + PALETTES.length) % PALETTES.length;
+  document.querySelectorAll('#palettes button').forEach((b, j) => b.setAttribute('aria-pressed', j === state.palette));
+  save();
+}
+SCENES.forEach((s, i) => {
+  const b = document.createElement('button');
+  b.textContent = s.name; b.onclick = () => setScene(i);
+  $('scenes').append(b);
+});
+PALETTES.forEach((p, i) => {
+  const b = document.createElement('button');
+  b.ariaLabel = `${p.name} colours`; b.title = p.name;
+  b.style.background = `linear-gradient(135deg, ${p.c[1]} 50%, ${p.c[2]} 50%)`;
+  b.onclick = () => setPalette(i);
+  $('palettes').append(b);
+});
+$('auto').onclick = () => { state.auto = !state.auto; sceneClock = 0; $('auto').setAttribute('aria-pressed', state.auto); save(); };
+$('auto').setAttribute('aria-pressed', state.auto);
+
+$('lean').onclick = async () => {
+  if (state.lean) {
+    state.lean = false; removeEventListener('devicemotion', onMotion);
+  } else {
+    if (DeviceMotionEvent.requestPermission) {
+      const ok = await DeviceMotionEvent.requestPermission().catch(() => 'denied');
+      if (ok !== 'granted') return say('Motion access is off, so Lean can’t follow the car.');
+    }
+    addEventListener('devicemotion', onMotion);
+    state.lean = true;
+    say('The picture now tilts as the car turns.');
+  }
+  $('lean').setAttribute('aria-pressed', state.lean);
+};
+if (!('DeviceMotionEvent' in window) || !matchMedia('(pointer: coarse)').matches) $('lean').hidden = true;
+
+$('full').onclick = () => {
+  const el = document.documentElement;
+  if (document.fullscreenElement) document.exitFullscreen();
+  else (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
+};
+if (!document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen) $('full').hidden = true;
+
+/* ---------- messages ---------- */
+let sayTimer;
+function say(text, ms = 5000) {
+  $('msg').textContent = text; $('msg').classList.add('on');
+  clearTimeout(sayTimer); sayTimer = setTimeout(() => $('msg').classList.remove('on'), ms);
+}
+let quiet = 0;
+function status() {
+  if (sound.mode !== 'mic') { quiet = 0; return; }
+  quiet = sound.heard < 0.06 ? quiet + 0.25 : 0;
+  if (quiet === 6) say('Can’t hear any music yet. Turn it up, or move this device closer to a speaker.', 8000);
+}
+
+/* ---------- start and stop ---------- */
+let lock;
+async function stayAwake() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && sound.mode !== 'preview') { stayAwake(); sound.ctx?.resume(); }
+});
+
+async function start(how, errors) {
+  $('error').textContent = '';
+  try { await how(); } catch (e) {
+    $('error').textContent = errors[e.name] || errors[e.message] || errors.other;
+    return;
+  }
+  document.body.classList.add('playing');
+  sceneClock = 0;
+  sound.stream?.getAudioTracks()[0].addEventListener('ended', stop);
+  stayAwake(); showBar();
+}
+function stop() {
+  sound.stop(); lock?.release?.().catch(() => {}); lock = null;
+  document.body.classList.remove('playing', 'bar');
+}
+$('mic').onclick = () => start(() => {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('other');
+  return sound.useMic();
+}, {
+  NotAllowedError: 'The microphone is blocked. Allow it for this site in your browser settings, then tap Listen again.',
+  NotFoundError: 'This device has no microphone. Play a song file here, or open Lowbeam on a phone.',
+  other: 'This browser won’t share a microphone. Play a song file here, or open Lowbeam on a phone.',
+});
+$('file').onchange = (e) => {
+  if (e.target.files.length) start(() => sound.useFiles(e.target.files), { other: 'That file wouldn’t play. Try an MP3 or M4A.' });
+  setTimeout(() => { e.target.value = ''; });
+};
+$('tab').onclick = () => start(() => sound.useTab(), {
+  NotAllowedError: 'Nothing was shared. Pick a tab and turn on “Also share tab audio”.',
+  'no-tab-audio': 'That share had no sound. Pick a tab and turn on “Also share tab audio”.',
+  other: 'This browser can’t share a tab’s sound. Use Listen instead.',
+});
+if (!navigator.mediaDevices?.getDisplayMedia || matchMedia('(pointer: coarse)').matches) $('tab').hidden = true;
+$('stop').onclick = stop;
+
+/* ---------- gestures: tap for controls, swipe for scenes ---------- */
+let barTimer, down;
+function showBar() {
+  document.body.classList.add('bar');
+  clearTimeout(barTimer);
+  barTimer = setTimeout(() => document.body.classList.remove('bar'), 6000);
+}
+$('bar').addEventListener('pointerdown', showBar);
+$('bar').addEventListener('focusin', showBar);
+canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', (e) => {
+  if (!down || !document.body.classList.contains('playing')) return;
+  const dx = e.clientX - down[0], dy = e.clientY - down[1]; down = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) setScene(state.scene + (dx < 0 ? 1 : -1));
+  else if (Math.abs(dy) > 50) setPalette(state.palette + (dy < 0 ? 1 : -1));
+  else if (document.body.classList.contains('bar')) document.body.classList.remove('bar');
+  else showBar();
+});
+addEventListener('keydown', (e) => {
+  if (!document.body.classList.contains('playing') || e.metaKey || e.ctrlKey) return;
+  if (e.key === 'ArrowRight') setScene(state.scene + 1);
+  else if (e.key === 'ArrowLeft') setScene(state.scene - 1);
+  else if (e.key === 'c') setPalette(state.palette + 1);
+  else if (e.key === 'f') $('full').click();
+  else if (e.key === 'Tab') showBar();
+});
+
+/* ---------- go ---------- */
+addEventListener('resize', () => gl && resize());
+if (gl) {
+  canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+  canvas.addEventListener('webglcontextrestored', setup);
+  setup(); setScene(state.scene); setPalette(state.palette); fade = 1;
+  requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+} else {
+  $('error').textContent = 'This browser can’t draw the visuals (WebGL is off). Try Chrome or Safari on a phone.';
+}
+navigator.serviceWorker?.register('sw.js').catch(() => {});

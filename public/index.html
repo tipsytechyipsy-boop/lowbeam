@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lowbeam: visuals for the music in your car</title>
+<meta name="description" content="Prop up a phone or tablet, play your music, and Lowbeam listens and draws it live.">
+<meta name="theme-color" content="#0b0306">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/michroma.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view" aria-label="Live music visuals"></canvas>
+
+<main id="start">
+  <h1>Lowbeam</h1>
+  <p class="lead">Play music in the car. This screen listens and draws it.</p>
+  <div class="go">
+    <button id="mic" class="main">Listen to the car</button>
+    <label class="alt" for="file">Play a song file</label>
+    <input id="file" type="file" accept="audio/*" multiple>
+    <button id="tab" class="alt">Use a browser tab’s sound</button>
+  </div>
+  <p id="error" role="alert"></p>
+  <p class="safe">For passengers, or when parked. Has moving and pulsing light. Sound is never recorded or sent anywhere.</p>
+</main>
+
+<div id="bar">
+  <div id="scenes" role="group" aria-label="Scene"></div>
+  <div class="row">
+    <div id="palettes" role="group" aria-label="Colours"></div>
+    <div class="tools">
+      <button id="auto">Auto-change</button>
+      <button id="lean" aria-pressed="false">Lean</button>
+      <button id="full">Full screen</button>
+      <button id="stop">Stop</button>
+    </div>
+  </div>
+</div>
+<p id="msg" role="status"></p>
+<script type="module" src="app.js"></script>
+</body>
+</html>
