@@ -10,7 +10,7 @@ Live visuals for the music playing in your car. Prop up a phone or tablet, play 
 - **Message** shows a QR code. Scan it, type on your phone, and the words glow on the screen straight away.
 - On a computer: arrow keys change scene, `c` changes colours, `f` is full screen.
 
-Sound is analysed on the device. No audio is recorded or uploaded. Typed messages pass through [ntfy.sh](https://ntfy.sh), a public relay, on a random code per screen, so don't type anything private.
+Sound is analysed on the device. No audio is recorded or uploaded. Typed messages pass through free public MQTT relays (EMQX and HiveMQ) on a random code per screen, so don't type anything private.
 
 **Best setup:** play music from one phone and run Lowbeam on another device. If one phone does both over Bluetooth, opening the microphone can pause the music or switch the car to call mode.
 
