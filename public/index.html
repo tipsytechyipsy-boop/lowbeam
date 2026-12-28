@@ -16,7 +16,7 @@
 <body>
 <canvas id="view" aria-label="Live music visuals"></canvas>
 
-<p id="sign">Yashish owes me petrol money</p>
+<p id="sign" aria-live="polite"></p>
 
 <main id="start">
   <h1>Lowbeam</h1>
@@ -26,6 +26,7 @@
     <label class="alt" for="file">Play a song file</label>
     <input id="file" type="file" accept="audio/*" multiple>
     <button id="tab" class="alt">Use a browser tab’s sound</button>
+    <button class="alt openmsg">Type a message</button>
   </div>
   <p id="error" role="alert"></p>
   <p class="safe">For passengers, or when parked. Has moving and pulsing light. Sound is never recorded or sent anywhere.</p>
@@ -36,6 +37,7 @@
   <div class="row">
     <div id="palettes" role="group" aria-label="Colours"></div>
     <div class="tools">
+      <button class="openmsg">Message</button>
       <button id="auto">Auto-change</button>
       <button id="lean" aria-pressed="false">Lean</button>
       <button id="full">Full screen</button>
@@ -44,6 +46,22 @@
   </div>
 </div>
 <p id="msg" role="status"></p>
+
+<dialog id="panel" aria-labelledby="ptitle">
+  <h2 id="ptitle">Put words on the screen</h2>
+  <div class="cols">
+    <a id="qr" target="_blank" rel="noopener" aria-label="Open the typing page"></a>
+    <div>
+      <p>Scan with your phone, type, and it shows up here.</p>
+      <p class="code">Code: <b id="room"></b></p>
+      <form id="here">
+        <label for="htext">Or type here</label>
+        <input id="htext" maxlength="80" autocomplete="off" enterkeyhint="send">
+        <div class="acts"><button class="main">Show</button><button type="button" id="hclear">Clear</button><button type="button" id="pclose">Close</button></div>
+      </form>
+    </div>
+  </div>
+</dialog>
 <script type="module" src="app.js"></script>
 </body>
 </html>

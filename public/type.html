@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lowbeam: type on the screen</title>
+<meta name="theme-color" content="#0b0306">
+<meta name="robots" content="noindex">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="type">
+<main>
+  <h1>Lowbeam</h1>
+  <form id="pair" hidden>
+    <label for="code">Enter the code shown on the screen</label>
+    <input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="12" required>
+    <button class="main">Connect</button>
+  </form>
+  <form id="write" hidden>
+    <label for="text">Type it here, see it on the screen</label>
+    <textarea id="text" maxlength="80" rows="3" enterkeyhint="send"></textarea>
+    <button class="main">Send to screen</button>
+    <button class="alt" type="button" id="clear">Clear the screen</button>
+    <p id="note" role="status"></p>
+  </form>
+</main>
+<script type="module">
+import { send, listen, cleanRoom } from './sign.js';
+const $ = (id) => document.getElementById(id);
+let room = cleanRoom(location.hash.slice(1));
+function ready() {
+  $('pair').hidden = true; $('write').hidden = false;
+  listen(room, (t) => { $('note').textContent = t ? `On the screen now: ${t}` : 'The screen is clear.'; });
+}
+if (room.length === 10) ready(); else $('pair').hidden = false;
+$('pair').onsubmit = (e) => {
+  e.preventDefault(); room = cleanRoom($('code').value);
+  if (room.length !== 10) { $('code').setCustomValidity('The code has 10 letters and numbers.'); $('code').reportValidity(); return; }
+  history.replaceState(null, '', `#${room}`); ready();
+};
+$('code').oninput = () => $('code').setCustomValidity('');
+async function go(text) {
+  $('note').textContent = 'Sending…';
+  try { await send(room, text); $('note').textContent = text ? `On the screen now: ${text}` : 'The screen is clear.'; return true; }
+  catch (e) { $('note').textContent = e.message === 'busy' ? 'Too many messages at once. Wait a minute, then send again.' : 'Not sent. Check your signal, then send again.'; }
+}
+$('write').onsubmit = async (e) => {
+  e.preventDefault(); const t = $('text').value.trim();
+  if (t && await go(t)) $('text').value = '';
+};
+$('text').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('write').requestSubmit(); } };
+$('clear').onclick = () => go('');
+addEventListener('hashchange', () => location.reload());
+</script>
+</body>
+</html>

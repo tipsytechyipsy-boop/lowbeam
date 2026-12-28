@@ -1,5 +1,7 @@
 import { Listener, BANDS } from './audio.js';
 import { SCENES, PALETTES, VERT, COPY } from './scenes.js';
+import { send, listen, newRoom, cleanRoom, MAX } from './sign.js';
+import qrcode from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -15,8 +17,9 @@ const state = {
   auto: saved.auto !== false,
   lean: false,
 };
+const room = cleanRoom(saved.room).length === 10 ? saved.room : newRoom(); // this screen's message channel
 const save = () => {
-  try { localStorage.setItem('lowbeam', JSON.stringify({ scene: state.scene, palette: state.palette, auto: state.auto })); } catch {}
+  try { localStorage.setItem('lowbeam', JSON.stringify({ room, scene: state.scene, palette: state.palette, auto: state.auto })); } catch {}
 };
 
 /* ---------- WebGL ---------- */
@@ -295,13 +298,37 @@ canvas.addEventListener('pointerup', (e) => {
   else showBar();
 });
 addEventListener('keydown', (e) => {
-  if (!document.body.classList.contains('playing') || e.metaKey || e.ctrlKey) return;
+  if ($('panel').open || !document.body.classList.contains('playing') || e.metaKey || e.ctrlKey) return;
   if (e.key === 'ArrowRight') setScene(state.scene + 1);
   else if (e.key === 'ArrowLeft') setScene(state.scene - 1);
   else if (e.key === 'c') setPalette(state.palette + 1);
   else if (e.key === 'f') $('full').click();
   else if (e.key === 'Tab') showBar();
 });
+
+/* ---------- message sign ---------- */
+function showText(t) {
+  $('sign').textContent = t;
+  $('sign').style.setProperty('--len', Math.max(1, Math.sqrt(t.length / 26)).toFixed(2)); // long messages get smaller letters
+}
+async function post(t) {
+  showText(t);
+  try { await send(room, t); } catch { /* still shown on this screen */ }
+}
+const typeUrl = new URL(`type.html#${room}`, location.href).href;
+$('room').textContent = room; $('qr').href = typeUrl;
+const qr = qrcode(0, 'M'); qr.addData(typeUrl); qr.make();
+$('qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 12, scalable: true });
+document.querySelectorAll('.openmsg').forEach((b) => { b.onclick = () => $('panel').showModal(); });
+$('pclose').onclick = () => $('panel').close();
+$('hclear').onclick = () => { post(''); $('htext').value = ''; };
+$('here').onsubmit = (e) => {
+  e.preventDefault();
+  const t = $('htext').value.trim().slice(0, MAX);
+  if (t) { post(t); $('htext').value = ''; $('panel').close(); }
+};
+listen(room, (t) => { if (t && t !== $('sign').textContent) $('panel').close(); showText(t); });
+save();
 
 /* ---------- go ---------- */
 addEventListener('resize', () => gl && resize());
