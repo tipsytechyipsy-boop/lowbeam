@@ -1,0 +1,8 @@
+{
+  "name": "lowbeam",
+  "private": true,
+  "scripts": {
+    "build": "esbuild public/app.js public/type.js public/style.css --bundle --minify --format=iife --target=chrome61,safari11 --supported:destructuring=true --external:*.woff2 --outdir=public/build"
+  },
+  "devDependencies": { "esbuild": "*" }
+}
