@@ -19,12 +19,12 @@ button, .alt { font: inherit; color: inherit; border: 0; cursor: pointer; user-s
 .playing #view { cursor: none; }
 .playing.bar #view { cursor: auto; }
 
-/* Neon sign: --b is the bass, --c the accent colour, both set in app.js */
+/* Neon sign: --c is the accent colour; size and brightness follow the bass in app.js */
 #sign {
   position: fixed; inset: 11% 0 auto; padding: 0 var(--pad-x); text-align: center; text-wrap: balance; pointer-events: none;
   font: 400 calc(clamp(24px, 4.6vw, 68px) / var(--len, 1))/1.25 Michroma, sans-serif; color: #fffaf2;
-  opacity: calc(.72 + .28 * var(--b, 0)); transform: scale(calc(1 + .07 * var(--b, 0)));
-  text-shadow: 0 0 .08em var(--c, #ffc36b), 0 0 calc(.25em + .35em * var(--b, 0)) var(--c, #ffc36b), 0 0 1.1em var(--c, #ffc36b);
+  text-shadow: 0 0 .08em var(--c, #ffc36b), 0 0 .45em var(--c, #ffc36b);
+  will-change: transform, opacity; /* only these change per frame, so the glow is painted once */
 }
 
 #sign { overflow-wrap: anywhere; }

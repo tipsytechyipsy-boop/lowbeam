@@ -82,10 +82,10 @@ vec3 scene(vec2 p, vec2 uv){
     col += (uC2*dash*1.3 + uC1*edge*0.9)*far;
   }
   // streetlamps sweeping past, each one tied to its own slice of the music
-  for(int i=0;i<9;i++){
+  for(int i=0;i<6;i++){
     float fi = float(i);
-    float z = mod(fi - uTravel*1.5, 9.0)+0.28;
-    float e = 0.35+1.5*spec(mod(fi*0.11,0.8),0.0);
+    float z = mod(fi*1.5 - uTravel*1.5, 9.0)+0.28;
+    float e = 0.35+1.5*spec(mod(fi*0.15,0.8),0.0);
     float fog = exp(-z*0.24)*smoothstep(0.28,0.7,z)*smoothstep(9.28,8.0,z);
     vec2 a = vec2(0.62,0.42)/z;
     vec2 q = vec2(abs(p.x),p.y)-a;
@@ -122,7 +122,7 @@ vec3 scene(vec2 p, vec2 uv){
 }`;
 
 const oil = `
-float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<4;i++){ v+=a*noise(p); p=rot(0.6)*p*2.03+7.1; a*=0.5; } return v; }
+float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<3;i++){ v+=a*noise(p); p=rot(0.6)*p*2.03+7.1; a*=0.5; } return v; }
 vec3 scene(vec2 p, vec2 uv){
   float t = uTravel*0.16;
   vec2 q = p*2.1;
@@ -176,9 +176,9 @@ vec3 scene(vec2 p, vec2 uv){
   float disc = smoothstep(0.118,0.112,md);
   vec3 col = uC0*(0.55+0.7*uv.y) + uC1*0.30*exp(-md*3.2)*(0.7+1.2*uBass);
   col += mix(uC1,uC2,smoothstep(-0.12,0.12,m.y))*disc*(0.75+0.35*uBass);
-  // 22 waves, back to front. Each is the music from a moment ago.
-  for(int i=0;i<22;i++){
-    float k = float(i)/21.0;
+  // 16 waves, back to front. Each is the music from a moment ago.
+  for(int i=0;i<16;i++){
+    float k = float(i)/15.0;
     float kk = k*k;
     float base = 0.085-0.62*(0.25*k+0.75*kk);
     float persp = 0.35+1.25*kk;

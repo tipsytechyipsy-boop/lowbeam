@@ -22,8 +22,8 @@ export class Listener {
     if (!this.ctx) {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
       this.an = this.ctx.createAnalyser();
-      this.an.fftSize = 4096;
-      this.an.smoothingTimeConstant = 0.35;
+      this.an.fftSize = 2048;
+      this.an.smoothingTimeConstant = 0.15;
       this.db = new Float32Array(this.an.frequencyBinCount);
       this.td = new Uint8Array(1024);
       const hz = this.ctx.sampleRate / this.an.fftSize;

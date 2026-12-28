@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('view');
 const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
 const sound = new Listener();
+const sign = $('sign');
 
 /* ---------- saved choices ---------- */
 let saved = {};
@@ -24,6 +25,7 @@ const save = () => {
 
 /* ---------- WebGL ---------- */
 const HISTORY = 64, STEP = 1 / 40; // one spectrum row every 25 ms
+const MAX_PIXELS = matchMedia('(pointer: coarse)').matches ? 640 * 1000 : 1280 * 720;
 let fade = 1;
 let programs, copy, texSpec, texWave, targets, flip = 0, quality = 1;
 const rows = new Uint8Array(BANDS);
@@ -70,9 +72,10 @@ function setup() {
 }
 
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const dpr = Math.min(devicePixelRatio || 1, 1.5);
   let w = innerWidth * dpr * quality, h = innerHeight * dpr * quality;
-  const k = Math.min(1, Math.sqrt((1920 * 1080) / (w * h))); // never draw more than 1080p worth
+  // Pixel budget: soft glowing pictures don't need full resolution
+  const k = Math.min(1, Math.sqrt((MAX_PIXELS * quality * quality) / (w * h)));
   w = Math.max(2, Math.round(w * k)); h = Math.max(2, Math.round(h * k));
   if (targets && canvas.width === w && canvas.height === h) return;
   canvas.width = w; canvas.height = h;
@@ -105,13 +108,25 @@ function onMotion(e) {
 }
 
 /* ---------- frame loop ---------- */
-let last = 0, time = 0, travel = 0, slow = 0, fast = 0, sceneClock = 0;
+let last = 0, time = 0, travel = 0, span = 0, count = 0, fast = 0, sceneClock = 0;
 
 function pushRow() {
   head = (head + 1) % HISTORY;
   for (let i = 0; i < BANDS; i++) rows[i] = sound.bands[i] * 255;
   gl.bindTexture(gl.TEXTURE_2D, texSpec);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, head, BANDS, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, rows);
+}
+
+// Called every 40 frames with the average frame time.
+let before = 0, useless = 0;
+function tune(avg) {
+  if (useless > 1 || document.hidden) return;
+  if (before) { // did the last cut help? If not, the screen itself is capped (battery saver)
+    useless = avg > before * 0.93 ? useless + 1 : 0;
+    before = 0;
+    if (useless > 1) { quality = Math.min(1, quality / 0.5625); resize(); return; }
+  }
+  if (avg > 0.0195 && quality > 0.4) { before = avg; quality *= 0.75; resize(); }
 }
 
 function frame(now) {
@@ -160,11 +175,15 @@ function frame(now) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-  $('sign').style.setProperty('--b', Math.min(1, sound.bass * 1.4).toFixed(3));
+  if (sign.textContent) {
+    const b = Math.min(1, sound.bass * 1.4);
+    sign.style.transform = `scale(${(1 + 0.07 * b).toFixed(3)})`;
+    sign.style.opacity = (0.72 + 0.28 * b).toFixed(2);
+  }
 
   // Weak GPU: lower the resolution until it runs smoothly
-  if (raw > 0.026 && raw < 0.5) slow++; else slow = Math.max(0, slow - 1);
-  if (slow > 45 && quality > 0.35) { quality *= 0.8; slow = 0; resize(); }
+  if (raw < 0.25) { span += raw; count++; }
+  if (count === 40) { tune(span / count); span = count = 0; }
 
   if (state.auto && sound.mode !== 'preview') {
     sceneClock += dt;
