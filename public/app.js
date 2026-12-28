@@ -1,6 +1,6 @@
 import { Listener, BANDS } from './audio.js';
-import { SCENES, PALETTES, VERT, COPY } from './scenes.js';
-import { send, listen, newRoom, cleanRoom, MAX } from './sign.js';
+import { SCENES, PALETTES, VERT, COPY, BRIGHT, BLUR } from './scenes.js';
+import { send, listen, newRoom, cleanRoom, MAX, REACTIONS } from './sign.js';
 import qrcode from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,6 +8,7 @@ const canvas = $('view');
 const gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' });
 const sound = new Listener();
 const sign = $('sign');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ---------- saved choices ---------- */
 let saved = {};
@@ -27,6 +28,7 @@ const save = () => {
 const HISTORY = 64, STEP = 1 / 40; // one spectrum row every 25 ms
 const MAX_PIXELS = matchMedia('(pointer: coarse)').matches ? 640 * 1000 : 1280 * 720;
 let fade = 1;
+let bright, blur, glow;
 let programs, copy, texSpec, texWave, targets, flip = 0, quality = 1;
 const rows = new Uint8Array(BANDS);
 let head = 0, rowClock = 0;
@@ -64,7 +66,7 @@ function setup() {
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   programs = SCENES.map(() => null); // compiled on first use, so the page opens fast
-  copy = build(COPY);
+  copy = build(COPY); bright = build(BRIGHT); blur = build(BLUR);
   texSpec = texture(BANDS, HISTORY, gl.LUMINANCE, gl.REPEAT);
   texWave = texture(256, 1, gl.LUMINANCE);
   targets = null;
@@ -80,13 +82,17 @@ function resize() {
   if (targets && canvas.width === w && canvas.height === h) return;
   canvas.width = w; canvas.height = h;
   targets?.forEach((t) => { gl.deleteFramebuffer(t.fb); gl.deleteTexture(t.tex); });
-  targets = [0, 1].map(() => {
+  glow?.forEach((t) => { gl.deleteFramebuffer(t.fb); gl.deleteTexture(t.tex); });
+  const target = (w, h) => {
     const tex = texture(w, h, gl.RGBA), fb = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    return { tex, fb };
-  });
+    return { tex, fb, w, h };
+  };
+  targets = [target(w, h), target(w, h)];
+  const gw = Math.max(2, w >> 2), gh = Math.max(2, h >> 2);
+  glow = [target(gw, gh), target(gw, gh)];
   fade = 1; // the old frame is gone, so there is nothing to fade from
 }
 
@@ -167,7 +173,27 @@ function frame(now) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, to.fb);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
+  // glow, at a quarter of the size so it costs very little
+  gl.activeTexture(gl.TEXTURE2);
+  const pass = (prog, from, into, dx, dy) => {
+    gl.useProgram(prog.p);
+    gl.bindTexture(gl.TEXTURE_2D, from.tex);
+    gl.uniform1i(prog.u.uTex, 2);
+    gl.uniform2f(prog.u.uRes, into.w, into.h);
+    if (prog.u.uDir) gl.uniform2f(prog.u.uDir, dx, dy);
+    gl.viewport(0, 0, into.w, into.h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, into.fb);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+  pass(bright, to, glow[0]);
+  for (const k of [1, 2.6]) { pass(blur, glow[0], glow[1], k, 0); pass(blur, glow[1], glow[0], 0, k); }
+  gl.viewport(0, 0, canvas.width, canvas.height);
+
   gl.useProgram(copy.p);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, glow[0].tex);
+  gl.uniform1i(copy.u.uGlow, 3);
+  gl.uniform1f(copy.u.uBass, sound.bass);
+  gl.uniform1f(copy.u.uShock, calm ? 1 : Math.min(1, (sound.t - sound.lastHit) / 1.1));
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, to.tex);
   gl.uniform1i(copy.u.uTex, 2);
   gl.uniform2f(copy.u.uRes, canvas.width, canvas.height);
@@ -175,29 +201,33 @@ function frame(now) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-  if (sign.textContent) {
+  if (words.length) {
     const b = Math.min(1, sound.bass * 1.4);
-    sign.style.transform = `scale(${(1 + 0.07 * b).toFixed(3)})`;
-    sign.style.opacity = (0.72 + 0.28 * b).toFixed(2);
+    sign.style.transform = `scale(${(1 + 0.05 * b).toFixed(3)})`;
+    sign.style.opacity = (0.78 + 0.22 * b).toFixed(2);
+    // each word rides its own part of the sound
+    if (!calm) words.forEach((w, i) => { w.style.translate = `0 ${(-0.38 * sound.bands[8 + Math.floor((i / words.length) * 80)]).toFixed(3)}em`; });
   }
 
   // Weak GPU: lower the resolution until it runs smoothly
   if (raw < 0.25) { span += raw; count++; }
   if (count === 40) { tune(span / count); span = count = 0; }
 
-  if (state.auto && sound.mode !== 'preview') {
-    sceneClock += dt;
-    if (sceneClock > 45 || (sceneClock > 32 && sound.beat > 0.95)) setScene(state.scene + 1);
+  sceneClock += dt;
+  if (sound.mode === 'preview') {
+    if (sceneClock > 9 && !calm) setScene(state.scene + 1, false); // the start screen shows off every scene
+  } else if (state.auto && (sceneClock > 45 || (sceneClock > 32 && sound.beat > 0.95))) {
+    setScene(state.scene + 1); setPalette(state.palette + 1);
   }
   if ((fast += dt) > 0.25) { fast = 0; status(); }
 }
 
 /* ---------- choices ---------- */
-function setScene(i) {
+function setScene(i, keep = true) {
   state.scene = (i + SCENES.length) % SCENES.length;
   fade = 0.12; sceneClock = 0;
   document.querySelectorAll('#scenes button').forEach((b, j) => b.setAttribute('aria-pressed', j === state.scene));
-  save();
+  if (keep) save();
 }
 function setPalette(i) {
   state.palette = (i + PALETTES.length) % PALETTES.length;
@@ -326,12 +356,19 @@ addEventListener('keydown', (e) => {
 });
 
 /* ---------- message sign ---------- */
+let words = [];
 function showText(t) {
-  $('sign').textContent = t;
+  sign.textContent = '';
+  words = t.split(/\s+/).filter(Boolean).map((w, i) => {
+    const el = document.createElement('span');
+    el.textContent = w; el.style.animationDelay = `${i * 0.09}s`;
+    sign.append(el, ' ');
+    return el;
+  });
   $('sign').style.setProperty('--len', Math.max(1, Math.sqrt(t.length / 26)).toFixed(2)); // long messages get smaller letters
 }
 async function post(t) {
-  showText(t);
+  shown = t; showText(t);
   try { await send(t); } catch { /* still shown on this screen */ }
 }
 const typeUrl = new URL(`type.html#${room}`, location.href).href;
@@ -346,7 +383,24 @@ $('here').onsubmit = (e) => {
   const t = $('htext').value.trim().slice(0, MAX);
   if (t) { post(t); $('htext').value = ''; $('panel').close(); }
 };
-listen(room, (t) => { if (t && t !== $('sign').textContent) $('panel').close(); showText(t); });
+let shown = null;
+function react(e) {
+  if (!REACTIONS.includes(e) || $('fx').childElementCount > 24) return;
+  const el = document.createElement('span');
+  el.textContent = e;
+  el.style.cssText = `left:${6 + Math.random() * 84}%;--x:${Math.round(Math.random() * 160 - 80)}px;--r:${Math.round(Math.random() * 50 - 25)}deg;font-size:${Math.round(44 + Math.random() * 44)}px`;
+  el.onanimationend = () => el.remove();
+  $('fx').append(el);
+}
+listen(room, (t) => {
+  if (t === shown) return;
+  shown = t; if (t) $('panel').close();
+  showText(t);
+}, (m) => {
+  if (m.react) react(m.react);
+  if (Number.isInteger(m.scene)) setScene(m.scene % SCENES.length);
+  if (Number.isInteger(m.palette)) setPalette(m.palette % PALETTES.length);
+});
 save();
 
 /* ---------- go ---------- */

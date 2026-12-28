@@ -198,21 +198,193 @@ vec3 scene(vec2 p, vec2 uv){
   return col;
 }`;
 
+const lasers = `
+vec3 scene(vec2 p, vec2 uv){
+  float asp = uRes.x/uRes.y;
+  float haze = 0.55+0.75*noise(p*3.0+vec2(uTravel*0.35,-uTravel*0.2))*noise(p*7.0-vec2(uTravel*0.5,0.0));
+  vec3 col = uC0*(0.35+0.5*uv.y);
+  // two fans of beams from the stage, each beam on its own slice of the music
+  for(int i=0;i<14;i++){
+    float k = mod(float(i),7.0);
+    float side = i<7 ? -1.0 : 1.0;
+    vec2 q = p-vec2(side*min(0.42*asp,0.62),-0.30);
+    float open = 0.17+0.12*uMid+0.05*sin(uTravel*0.5);
+    float an = -side*0.38+(k-3.0)*open+0.30*sin(uTravel*0.55+side*1.2);
+    vec2 dir = vec2(sin(an),cos(an));
+    float along = dot(q,dir);
+    float off = abs(q.x*dir.y-q.y*dir.x);
+    float s = spec(0.05+k*0.095,clamp(along*0.5,0.0,0.6));
+    float w = 0.0030+0.0050*along;
+    float beam = w/(off+w)*step(0.0,along);
+    beam = beam*beam+0.10*beam;
+    col += mix(uC1,uC2,fract(k*0.37+side*0.25+0.3))*beam*(0.38+2.6*s*s)*haze*exp(-along*0.55);
+  }
+  // back wall: light spilling from the stage
+  col += mix(uC1,uC2,0.25)*(0.30+0.75*uBass)*exp(-length((p-vec2(0.0,-0.32))*vec2(0.55,2.4))*2.8)*haze;
+  // the crowd: three rows, bouncing on the bass
+  for(int r=0;r<3;r++){
+    float fr = float(r);
+    float size = 0.075+0.035*fr;
+    float x = p.x/size+fr*0.37+3.0;
+    float id = floor(x);
+    float h1 = hash(vec2(id,fr+2.0)), h2 = hash(vec2(id,fr+9.0));
+    float bob = (0.016+0.012*fr)*uBass*(0.5+h1)+0.05*size*sin(uTravel*2.0+h1*6.3);
+    float y = p.y-(-0.335-0.062*fr+0.35*size*h2)-bob;
+    vec2 q = vec2((fract(x)-0.5)*size,y);
+    float head = length(q*vec2(1.12,1.0))-size*0.235;
+    float body = length(vec2(q.x,max(q.y+size*0.78,0.0)))-size*0.45; // round shoulders, solid below
+    float d = min(head,body);
+    if(h2>0.55){ // hands in the air
+      vec2 a = vec2(abs(q.x),q.y)-size*vec2(0.36,-0.50);
+      vec2 up = size*vec2(0.04*sin(uTravel*2.2+h1*9.0),1.05);
+      d = min(d,length(a-up*clamp(dot(a,up)/dot(up,up),0.0,1.0))-size*0.062);
+    }
+    float in_ = smoothstep(0.002,-0.002,d);
+    vec3 rim = mix(uC1,uC2,0.35)*exp(-abs(d)*160.0)*(0.12+0.35*uBass)*(1.0-0.3*fr);
+    col = mix(col,uC0*0.10*(3.0-fr),in_)+rim*in_;
+  }
+  return col;
+}`;
+
+const warp = `
+vec3 scene(vec2 p, vec2 uv){
+  p += 0.07*vec2(sin(uTravel*0.21),cos(uTravel*0.17));
+  float r = length(p)+0.0001;
+  float a = atan(p.y,p.x)/6.28318+0.5+uTravel*0.006;
+  vec2 dir = p/r;
+  // drifting gas, thicker where the music is
+  float g = noise(dir*2.2+vec2(uTravel*0.15,-log(r)*1.6+uTravel*0.45))*noise(dir*5.0+vec2(-log(r)*2.4+uTravel*0.7,3.0));
+  float s0 = spec(0.05+0.8*abs(fract(a*2.0)*2.0-1.0),clamp(1.0-r*1.4,0.0,1.0));
+  vec3 col = uC0*0.35+mix(uC1,uC2,g)*g*(0.35+1.6*s0)*smoothstep(0.02,0.35,r)*exp(-r*0.6);
+  // stars stretched by speed
+  for(int i=0;i<4;i++){
+    float fi = float(i);
+    float n = 46.0+fi*34.0;
+    float id = floor(a*n);
+    float h = hash(vec2(mod(id,n),fi+1.0)), h2 = hash(vec2(mod(id,n),fi+21.0));
+    float z = fract(h*9.0+uTravel*(0.20+0.22*h2));
+    float at = z*z*1.15+0.015;
+    float len = (0.03+0.30*uLevel+0.10*uBeat)*z+0.004;
+    float tail = smoothstep(at-len,at,r)*smoothstep(at+0.006+0.01*z,at,r);
+    float across = abs(fract(a*n)-0.5-(h2-0.5)*0.5)/n*6.28318*r;
+    float w = 0.0009+0.0032*z;
+    float e = 0.45+1.6*spec(h2*0.85,0.0);
+    col += mix(vec3(1.0),mix(uC1,uC2,h),0.65)*tail*smoothstep(w,0.0,across)*e*(0.35+z);
+  }
+  col += mix(uC1,uC2,0.7)*(0.0014+0.0045*uBass)/(r*r+0.0035);
+  return col;
+}`;
+
+const palms = `
+vec3 sky(vec2 p){
+  vec3 col = mix(uC0*0.9+uC1*0.26,uC0*0.25,smoothstep(0.0,0.42,p.y));
+  col += step(0.9965,hash(floor(p*170.0)))*0.5*smoothstep(0.05,0.3,p.y);
+  // aurora: three curtains, folded and lit by the music
+  for(int i=0;i<3;i++){
+    float fi = float(i);
+    float x = p.x*(1.0+0.25*fi)+fi*1.7;
+    float base = 0.10+0.075*fi+0.045*sin(x*2.6+uTravel*0.35+fi)+0.030*sin(x*6.1-uTravel*0.5);
+    float s = spec(0.06+0.26*fi+0.22*(0.5+0.5*sin(x*3.1)),0.05);
+    float up = p.y-base;
+    float ray = 0.55+0.45*noise(vec2(x*26.0+sin(p.y*7.0)*0.6,uTravel*0.9+fi*5.0));
+    float curtain = smoothstep(-0.018,0.012,up)*exp(-up*(9.0-5.5*s));
+    col += mix(uC1,uC2,clamp(up*3.6+0.15*fi,0.0,1.0))*curtain*ray*(0.22+1.35*s);
+  }
+  return col;
+}
+float palm(vec2 q, float sway){
+  // trunk curves toward the road, q is in tree units with the ground at y = 0
+  float bend = 0.10*q.y*q.y;
+  float trunk = max(abs(q.x+bend)-(0.026-0.010*q.y),abs(q.y-0.5)-0.5);
+  vec2 c = q-vec2(-0.10+sway*0.03,1.0);
+  float r = length(c);
+  c.y += r*r*0.95;                       // fronds droop
+  float a = atan(c.y,c.x);
+  float leaf = abs(sin(a*4.5+0.6+sway*0.25));
+  float edge = 0.50*(0.35+0.65*pow(leaf,0.7))*(0.96+0.04*sin(r*70.0));
+  float width = r*(1.0-leaf)-0.060*(1.0-r*1.3);
+  float frond = max(r-edge,width);
+  return min(trunk,min(frond,r-0.045));
+}
+vec3 scene(vec2 p, vec2 uv){
+  p.y += 0.13;
+  vec3 col;
+  if(p.y>0.0) col = sky(p);
+  else {
+    float d = -p.y, z = 0.17/(d+0.004), x = p.x*z;
+    float rip = (noise(vec2(p.x*16.0,z*4.0+uTravel*2.5))-0.5)*0.35*d;
+    col = sky(vec2(p.x+rip,d*0.95))*(0.50*exp(-d*2.2))+uC0*0.12;
+    float far = exp(-z*0.10);
+    col += uC2*smoothstep(0.024,0.008,abs(x))*step(0.5,fract(z*0.5+uTravel*0.9))*far*1.2;
+    col += uC1*smoothstep(0.030,0.008,abs(abs(x)-0.60))*far*0.9;
+    col += mix(uC1,uC2,0.8)*0.20*exp(-x*x*3.0)*smoothstep(0.42,0.10,d)*far; // our own headlights
+  }
+  vec3 mist = uC0*0.8+uC1*0.22*(0.6+uBass);
+  float roll = fract(uTravel*0.42), whole = floor(uTravel*0.42);
+  for(int i=0;i<6;i++){
+    float z = (6.0-float(i)-roll)*0.62+0.12;
+    float n = mod(whole-float(i),97.0);
+    float side = p.x<0.0 ? -1.0 : 1.0;
+    float h = hash(vec2(n,side+4.0));
+    float size = (0.80+0.30*h)/z*0.52;
+    vec2 q = vec2(p.x*side-(0.80+0.25*h)/z*0.62,p.y+0.17/z)/size;
+    if(abs(q.x)>0.85||q.y>1.6||q.y<0.0) continue;
+    float d = palm(q,sin(uTravel*0.9+h*6.3)+1.5*uBass);
+    float in_ = smoothstep(0.006,-0.006,d);
+    vec3 dark = mix(uC0*0.08,mist,1.0-exp(-max(z-0.5,0.0)*0.30));
+    dark += mix(uC1,uC2,0.4)*exp(-abs(d)*70.0)*(0.08+0.45*uBass); // rim light on the beat
+    col = mix(col,dark,in_*smoothstep(0.12,0.30,z));
+  }
+  return col;
+}`;
+
 export const SCENES = [
   { name: 'Night road', glsl: nightRoad },
+  { name: 'Palms', glsl: palms },
+  { name: 'Lasers', glsl: lasers },
+  { name: 'Warp', glsl: warp },
   { name: 'Tunnel', glsl: tunnel },
   { name: 'Swell', glsl: swell },
   { name: 'Bloom', glsl: bloom },
   { name: 'Oil', glsl: oil },
 ].map((s) => ({ ...s, frag: HEAD + s.glsl + TAIL }));
 
+// Glow: keep the bright parts, blur them small, add them back
+export const BRIGHT = `
+precision highp float;
+uniform sampler2D uTex; uniform vec2 uRes;
+void main(){
+  vec2 uv = gl_FragCoord.xy/uRes, o = 0.5/uRes;
+  vec3 c = (texture2D(uTex,uv+vec2(o.x,o.y)).rgb+texture2D(uTex,uv+vec2(-o.x,o.y)).rgb
+          + texture2D(uTex,uv+vec2(o.x,-o.y)).rgb+texture2D(uTex,uv-vec2(o.x,o.y)).rgb)*0.25;
+  gl_FragColor = vec4(c*smoothstep(0.16,0.62,max(max(c.r,c.g),c.b)),1.0);
+}`;
+export const BLUR = `
+precision highp float;
+uniform sampler2D uTex; uniform vec2 uRes, uDir;
+void main(){
+  vec2 uv = gl_FragCoord.xy/uRes, d = uDir/uRes;
+  vec3 c = texture2D(uTex,uv).rgb*0.227;
+  c += (texture2D(uTex,uv+d*1.385).rgb+texture2D(uTex,uv-d*1.385).rgb)*0.316;
+  c += (texture2D(uTex,uv+d*3.231).rgb+texture2D(uTex,uv-d*3.231).rgb)*0.0703;
+  gl_FragColor = vec4(c,1.0);
+}`;
+
 export const COPY = `
 precision highp float;
-uniform sampler2D uTex; uniform vec2 uRes; uniform float uTime;
+uniform sampler2D uTex, uGlow; uniform vec2 uRes; uniform float uTime, uShock, uBass;
 void main(){
   vec2 uv = gl_FragCoord.xy/uRes;
   vec2 d = uv-0.5;
-  vec3 c = vec3(texture2D(uTex,uv+d*0.0025).r, texture2D(uTex,uv).g, texture2D(uTex,uv-d*0.0025).b);
+  // big hits send a ripple through the picture
+  vec2 q = d*vec2(uRes.x/uRes.y,1.0);
+  float r = length(q)+0.0001;
+  float ring = exp(-pow((r-uShock*1.15)*8.0,2.0))*max(0.0,1.0-uShock);
+  uv -= q/r*ring*0.030;
+  float ab = 0.0025+0.006*ring;
+  vec3 c = vec3(texture2D(uTex,uv+d*ab).r, texture2D(uTex,uv).g, texture2D(uTex,uv-d*ab).b);
+  c += texture2D(uGlow,uv).rgb*(0.75+0.35*uBass);
+  c = c/(1.0+0.18*max(max(c.r,c.g),c.b));
   c *= 1.0-0.75*dot(d,d);
   // a little grain hides banding on cheap dashboard screens
   c += (fract(sin(dot(gl_FragCoord.xy+fract(uTime)*61.0,vec2(12.9898,78.233)))*43758.5453)-0.5)/90.0;
@@ -225,4 +397,6 @@ export const PALETTES = [
   { name: 'Monsoon', c: ['#04141c', '#0fa58f', '#d8ff7a'] },
   { name: 'Neon sign', c: ['#0d0726', '#e81f8f', '#5ff0ff'] },
   { name: 'High beam', c: ['#060b1e', '#2f6bff', '#f2f6ff'] },
+  { name: 'Sundowner', c: ['#1d0a30', '#ff5a36', '#ffe066'] },
+  { name: 'Ultraviolet', c: ['#0c0422', '#7b3dff', '#ff9ee8'] },
 ];

@@ -12,7 +12,7 @@ export class Listener {
     this.wave = new Uint8Array(256).fill(128);
     this.floor = new Float32Array(BANDS).fill(-70);
     this.bass = this.mid = this.treb = this.level = this.beat = 0;
-    this.bassAvg = 0; this.lastBeat = 0; this.t = 0;
+    this.bassAvg = 0; this.lastBeat = 0; this.lastHit = -9; this.t = 0;
     this.span = 30;
     this.mode = 'preview';
     this.heard = 0; // 0..1, how much real sound is arriving
@@ -108,6 +108,8 @@ export class Listener {
     this.beat *= Math.exp(-dt * 5);
     if (bassNow > this.bassAvg * 1.22 + 0.05 && this.t - this.lastBeat > BEAT_GAP) {
       this.beat = 1; this.lastBeat = this.t;
+      // the strongest beats also ripple the picture, at most every 1.8 s
+      if (bassNow > this.bassAvg * 1.45 + 0.08 && this.t - this.lastHit > 1.8) this.lastHit = this.t;
     }
   }
 

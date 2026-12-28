@@ -27,7 +27,17 @@ button, .alt { font: inherit; color: inherit; border: 0; cursor: pointer; user-s
   will-change: transform, opacity; /* only these change per frame, so the glow is painted once */
 }
 
-#sign { overflow-wrap: anywhere; }
+#sign span { display: inline-block; max-width: 100%; overflow-wrap: anywhere; will-change: translate; animation: strike .75s both; }
+/* a neon tube catching */
+@keyframes strike { 0% { opacity: 0; } 18% { opacity: .8; } 30% { opacity: .25; } 100% { opacity: 1; } }
+
+/* Reactions from phones float up and away */
+#fx { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+#fx span { position: absolute; bottom: -100px; line-height: 1; will-change: transform, opacity; animation: rise 3.6s cubic-bezier(.2,.6,.4,1) both; }
+@keyframes rise {
+  0% { transform: scale(.4); } 15% { transform: translate(calc(var(--x) * .2), -22vh) scale(1.15); }
+  75% { opacity: 1; } 100% { transform: translate(var(--x), -95vh) rotate(var(--r)); opacity: 0; }
+}
 #sign:empty { display: none; }
 
 /* Message panel, and the typing page phones open */
@@ -55,7 +65,14 @@ body.type { overflow: auto; }
 .type form { display: grid; gap: 12px; }
 .type form button { min-height: 64px; border-radius: 14px; font-size: 20px; }
 .type .alt { background: rgb(255 244 230 / .13); }
-#note { overflow-wrap: anywhere; }
+#note { overflow-wrap: anywhere; min-height: 1.4em; }
+.type h1 { font-size: 30px; }
+.type h2 { font: 500 18px/1.4 Barlow, sans-serif; margin: 24px 0 10px; }
+.pads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pads button { min-height: 60px; border-radius: 14px; background: rgb(255 244 230 / .13); padding: 6px; }
+.pads button:active { background: rgb(255 244 230 / .34); }
+#reacts button { font-size: 32px; }
+#reacts button:active { transform: scale(1.12); }
 @media (max-width: 560px) { .cols { grid-template-columns: 1fr; } #qr { width: 200px; } }
 
 /* Start screen: sits on the road, below the skyline */
@@ -107,6 +124,10 @@ h1 { font: 400 clamp(34px, 9.5vw, 84px)/1 Michroma, sans-serif; letter-spacing: 
 }
 #msg.on { opacity: 1; }
 
+@media (max-width: 700px) {
+  #scenes { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(var(--pad-x) * -1); padding: 3px var(--pad-x); scrollbar-width: none; }
+  #scenes button { flex: none; }
+}
 @media (max-width: 560px) {
   .go { flex-direction: column; }
   #scenes button, .tools button { padding: 0 14px; font-size: 17px; }
@@ -117,4 +138,4 @@ h1 { font: 400 clamp(34px, 9.5vw, 84px)/1 Michroma, sans-serif; letter-spacing: 
   .go > button, .go > .alt { min-height: 54px; }
   .go { flex-direction: row; }
 }
-@media (prefers-reduced-motion: reduce) { #start, #bar, #msg { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #start, #bar, #msg { transition: none; } #sign span { animation: none; } #fx { display: none; } }

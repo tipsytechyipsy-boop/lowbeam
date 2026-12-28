@@ -4,7 +4,9 @@
 // Anyone who has the channel code can read and post, so don't send anything private.
 
 const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
-const topic = (room) => `lowbeam/${room}/sign`;
+const topic = (room) => `lowbeam/${room}/sign`; // the words, kept for late joiners
+const actions = (room) => `lowbeam/${room}/do`; // taps: reactions, scene and colour changes
+export const REACTIONS = ['🔥', '❤️', '😂', '🎉', '💀', '🕺'];
 export const MAX = 80;
 export const cleanRoom = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10);
 
@@ -50,15 +52,16 @@ class Relay {
   take(head, body) {
     if (head === 0x20 && body[1] === 0) {
       this.ready = true; this.wait = 1000; this.heard = Date.now();
-      this.ws.send(packet(0x82, [0, 1, ...str(topic(this.room)), 0]));
+      this.ws.send(packet(0x82, [0, 1, ...str(topic(this.room)), 0, ...str(actions(this.room)), 0]));
       if (this.pending) { this.publish(this.pending); }
       this.ping = setInterval(() => {
         if (Date.now() - this.heard > 60000) this.open(); // dead zone: the socket looks open but isn't
         else this.ws.send(packet(0xc0, []));
       }, 25000);
     } else if (head >> 4 === 3) {
-      const skip = 2 + (body[0] << 8) + body[1] + (head & 6 ? 2 : 0);
-      this.onMessage(dec.decode(body.subarray(skip)));
+      const end = 2 + (body[0] << 8) + body[1];
+      const text = dec.decode(body.subarray(end + (head & 6 ? 2 : 0)));
+      if (dec.decode(body.subarray(2, end)).endsWith('/do')) act(text); else this.onMessage(text);
     }
   }
   publish(payload) {
@@ -66,6 +69,22 @@ class Relay {
     this.pending = null;
     this.ws.send(packet(0x31, [...str(topic(this.room)), ...enc.encode(payload)])); // retained: late joiners get it too
   }
+}
+
+let onAction = () => {};
+const seen = new Set();
+function act(raw) {
+  let m; try { m = JSON.parse(raw); } catch { return; }
+  if (!m || typeof m.id !== 'string' || seen.has(m.id)) return; // the other relay already brought it
+  seen.add(m.id); if (seen.size > 200) seen.delete(seen.values().next().value);
+  onAction(m);
+}
+// m is { react: '🔥' }, { scene: 2 } or { palette: 1 }. Not kept: a tap missed is a tap gone.
+export function tap(m) {
+  const body = enc.encode(JSON.stringify({ ...m, id: newRoom() }));
+  let sent = false;
+  for (const r of relays) if (r.ready) { r.ws.send(packet(0x30, [...str(actions(r.room)), ...body])); sent = true; }
+  return sent;
 }
 
 let relays = [], latest = 0, onText = () => {}, waiting = [];
@@ -79,8 +98,8 @@ function receive(raw) {
 }
 
 // Calls back with the current text on connecting, then again on every change.
-export function listen(room, cb) {
-  onText = cb;
+export function listen(room, cb, onDo) {
+  onText = cb; if (onDo) onAction = onDo;
   relays = RELAYS.map((url) => new Relay(url, room, receive));
   const revive = () => relays.forEach((r) => { if (r.ws.readyState > 1 || Date.now() - (r.heard || 0) > 30000) { r.wait = 1000; r.open(); } });
   addEventListener('online', revive);
