@@ -1,9 +1,10 @@
 // The neon sign, shared live between a screen and the phones paired with it.
-// Messages travel through ntfy.sh, a free public relay, on a random channel per screen.
+// Messages travel over MQTT through free public relays, on a random channel per screen.
+// Two relays run side by side, so one can be down or blocked and it still works.
 // Anyone who has the channel code can read and post, so don't send anything private.
 
-const RELAY = 'https://ntfy.sh';
-const topic = (room) => `lowbeam-${room}`;
+const RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const topic = (room) => `lowbeam/${room}/sign`;
 export const MAX = 80;
 export const cleanRoom = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10);
 
@@ -12,30 +13,87 @@ export function newRoom() {
   return [...crypto.getRandomValues(new Uint8Array(10))].map((n) => abc[n % abc.length]).join('');
 }
 
-export async function send(room, text) {
-  const r = await fetch(RELAY, {
-    method: 'POST',
-    body: JSON.stringify({ topic: topic(room), message: JSON.stringify({ t: text.trim().slice(0, MAX) }) }),
-  });
-  if (!r.ok) throw new Error(r.status === 429 ? 'busy' : 'failed');
+/* Just enough MQTT 3.1.1: connect, subscribe, publish, ping */
+const enc = new TextEncoder(), dec = new TextDecoder();
+const str = (s) => { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+function packet(type, body) {
+  const len = []; let n = body.length;
+  do { len.push((n & 127) | (n > 127 ? 128 : 0)); n >>= 7; } while (n);
+  return new Uint8Array([type, ...len, ...body]);
 }
 
-// Calls back with the latest text straight away, then again on every change.
-export function listen(room, onText) {
-  let es, retry;
-  const open = () => {
-    clearTimeout(retry); es?.close();
-    es = new EventSource(`${RELAY}/${topic(room)}/sse?since=latest`);
-    es.onmessage = (e) => {
-      try {
-        const { t } = JSON.parse(JSON.parse(e.data).message);
-        if (typeof t === 'string') onText(t.slice(0, MAX));
-      } catch {}
+class Relay {
+  constructor(url, room, onMessage) {
+    Object.assign(this, { url, room, onMessage, wait: 1000 });
+    this.open();
+  }
+  open() {
+    clearTimeout(this.retry); clearInterval(this.ping);
+    if (this.ws) { this.ws.onclose = null; this.ws.close(); }
+    this.ready = false;
+    const ws = (this.ws = new WebSocket(this.url, 'mqtt'));
+    ws.binaryType = 'arraybuffer';
+    let buf = new Uint8Array(0);
+    ws.onopen = () => ws.send(packet(0x10, [...str('MQTT'), 4, 2, 0, 60, ...str(`lowbeam-${newRoom()}`)]));
+    ws.onmessage = (e) => {
+      const add = new Uint8Array(e.data), all = new Uint8Array(buf.length + add.length);
+      all.set(buf); all.set(add, buf.length); buf = all; this.heard = Date.now();
+      for (;;) {
+        let n = 0, shift = 0, i = 1;
+        do { if (i >= buf.length) return; n |= (buf[i] & 127) << shift; shift += 7; } while (buf[i++] & 128);
+        if (buf.length < i + n) return;
+        this.take(buf[0], buf.subarray(i, i + n)); buf = buf.slice(i + n);
+      }
     };
-    es.onerror = () => { if (es.readyState === EventSource.CLOSED) { clearTimeout(retry); retry = setTimeout(open, 5000); } };
-  };
-  open();
-  // Phones drop connections in the background and in dead zones, so reconnect on return
-  addEventListener('online', open);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) open(); });
+    ws.onclose = () => { this.ready = false; clearInterval(this.ping); this.retry = setTimeout(() => this.open(), this.wait); this.wait = Math.min(30000, this.wait * 2); };
+  }
+  take(head, body) {
+    if (head === 0x20 && body[1] === 0) {
+      this.ready = true; this.wait = 1000; this.heard = Date.now();
+      this.ws.send(packet(0x82, [0, 1, ...str(topic(this.room)), 0]));
+      if (this.pending) { this.publish(this.pending); }
+      this.ping = setInterval(() => {
+        if (Date.now() - this.heard > 60000) this.open(); // dead zone: the socket looks open but isn't
+        else this.ws.send(packet(0xc0, []));
+      }, 25000);
+    } else if (head >> 4 === 3) {
+      const skip = 2 + (body[0] << 8) + body[1] + (head & 6 ? 2 : 0);
+      this.onMessage(dec.decode(body.subarray(skip)));
+    }
+  }
+  publish(payload) {
+    if (!this.ready) { this.pending = payload; return; }
+    this.pending = null;
+    this.ws.send(packet(0x31, [...str(topic(this.room)), ...enc.encode(payload)])); // retained: late joiners get it too
+  }
+}
+
+let relays = [], latest = 0, onText = () => {}, waiting = [];
+
+function receive(raw) {
+  let m; try { m = JSON.parse(raw); } catch { return; }
+  if (typeof m?.t !== 'string' || typeof m.n !== 'number') return;
+  waiting = waiting.filter((w) => (w.n === m.n ? (w.done(), false) : true));
+  if (m.n <= latest) return; // already have it from the other relay
+  latest = m.n; onText(m.t.slice(0, MAX));
+}
+
+// Calls back with the current text on connecting, then again on every change.
+export function listen(room, cb) {
+  onText = cb;
+  relays = RELAYS.map((url) => new Relay(url, room, receive));
+  const revive = () => relays.forEach((r) => { if (r.ws.readyState > 1 || Date.now() - (r.heard || 0) > 30000) { r.wait = 1000; r.open(); } });
+  addEventListener('online', revive);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) revive(); });
+}
+
+// Resolves once a relay has passed the message back, so "sent" really means sent.
+export function send(text) {
+  const n = Math.max(Date.now(), latest + 1);
+  const payload = JSON.stringify({ t: text.trim().slice(0, MAX), n });
+  return new Promise((done, fail) => {
+    waiting.push({ n, done });
+    relays.forEach((r) => r.publish(payload));
+    setTimeout(() => { waiting = waiting.filter((w) => w.n !== n); fail(new Error('timeout')); }, 8000);
+  });
 }

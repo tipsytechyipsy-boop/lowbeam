@@ -332,7 +332,7 @@ function showText(t) {
 }
 async function post(t) {
   showText(t);
-  try { await send(room, t); } catch { /* still shown on this screen */ }
+  try { await send(t); } catch { /* still shown on this screen */ }
 }
 const typeUrl = new URL(`type.html#${room}`, location.href).href;
 $('room').textContent = room; $('qr').href = typeUrl;

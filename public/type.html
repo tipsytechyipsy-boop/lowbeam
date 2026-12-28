@@ -42,8 +42,8 @@ $('pair').onsubmit = (e) => {
 $('code').oninput = () => $('code').setCustomValidity('');
 async function go(text) {
   $('note').textContent = 'Sending…';
-  try { await send(room, text); $('note').textContent = text ? `On the screen now: ${text}` : 'The screen is clear.'; return true; }
-  catch (e) { $('note').textContent = e.message === 'busy' ? 'Too many messages at once. Wait a minute, then send again.' : 'Not sent. Check your signal, then send again.'; }
+  try { await send(text); $('note').textContent = text ? `On the screen now: ${text}` : 'The screen is clear.'; return true; }
+  catch { $('note').textContent = 'Not sent. Check your signal, then send again.'; }
 }
 $('write').onsubmit = async (e) => {
   e.preventDefault(); const t = $('text').value.trim();
