@@ -7,9 +7,10 @@ Live visuals for the music playing in your car. Prop up a phone or tablet, play 
 - **Tap** for controls, **swipe left or right** for another scene, **swipe up or down** for other colours.
 - **Auto-change** moves to a new scene about every 40 seconds, on a beat.
 - **Lean** tilts the picture as the car turns, using the motion sensor (phones and tablets).
+- **Message** shows a QR code. Scan it, type on your phone, and the words glow on the screen straight away.
 - On a computer: arrow keys change scene, `c` changes colours, `f` is full screen.
 
-Sound is analysed on the device. Nothing is recorded or uploaded.
+Sound is analysed on the device. No audio is recorded or uploaded. Typed messages pass through [ntfy.sh](https://ntfy.sh), a public relay, on a random code per screen, so don't type anything private.
 
 **Best setup:** play music from one phone and run Lowbeam on another device. If one phone does both over Bluetooth, opening the microphone can pause the music or switch the car to call mode.
 
@@ -32,6 +33,7 @@ New > Blueprint, pick this repo, Apply. `render.yaml` has the settings. (Or New 
 | `public/audio.js` | Sound to 128 bands, road-noise removal, auto gain, beats |
 | `public/scenes.js` | The five scenes (GLSL) and colour sets. Add a scene here |
 | `public/app.js` | Drawing, controls, start and stop |
+| `public/sign.js`, `public/type.html` | Live messages from a phone |
 | `public/sw.js` | Keeps it working without signal |
 
 Fonts: Michroma and Barlow, SIL Open Font License.
