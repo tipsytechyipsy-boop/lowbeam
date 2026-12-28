@@ -157,6 +157,8 @@ function frame(now) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
+  $('sign').style.setProperty('--b', Math.min(1, sound.bass * 1.4).toFixed(3));
+
   // Weak GPU: lower the resolution until it runs smoothly
   if (raw > 0.026 && raw < 0.5) slow++; else slow = Math.max(0, slow - 1);
   if (slow > 45 && quality > 0.35) { quality *= 0.8; slow = 0; resize(); }
@@ -177,6 +179,7 @@ function setScene(i) {
 }
 function setPalette(i) {
   state.palette = (i + PALETTES.length) % PALETTES.length;
+  $('sign').style.setProperty('--c', PALETTES[state.palette].c[2]);
   document.querySelectorAll('#palettes button').forEach((b, j) => b.setAttribute('aria-pressed', j === state.palette));
   save();
 }
